@@ -80,8 +80,6 @@ const onSubmitAddress = async (addr: ManagedAddressItem) => {
       <div v-if="addressStore.error" class="bg-red-50/90 dark:bg-red-950/60 backdrop-blur-md border border-red-200 dark:border-red-900 rounded-2xl p-6 text-red-600 dark:text-red-400 text-sm">
         Не удалось загрузить объекты. Попробуйте обновить страницу.
       </div>
-
-      <!-- Загрузка -->
       <div v-else-if="addressStore.pending" class="py-16 text-center text-neutral-400 text-sm">
         <UIcon name="i-lucide-loader-2" class="w-6 h-6 animate-spin mx-auto mb-2 text-primary-500" />
         Подключение к оборудованию...
