@@ -1,122 +1,69 @@
 <script setup lang="ts">
 import { useClientAddressesStore } from '~/stores/client/addresses'
-import { useClientNumbersStore } from '~/stores/client/numbers'
-import { validateCarNumber, normalizeCarNumber } from '~/utils/inputCarNumber'
-import type { FormState } from '~/components/client/address/number/Form.vue'
+import { useAddressPassesManager, type ManagedAddressItem } from '~/composables/passes/useAddressPassesManager'
 
 definePageMeta({ layout: 'client' })
 
+const MAX_ACTIVE_PASSES_PER_ADDRESS = 2
+
 const addressStore = useClientAddressesStore()
-const numbersStore = useClientNumbersStore()
+const addresses = computed(() => (addressStore.addresses as ManagedAddressItem[]) ?? [])
 
 useSeoMeta({
   title: 'Мои объекты и доступы',
-  description: 'Интеллектуальная система управления доступом',
+  description: 'Интеллектуальная система управления доступом'
 })
 
-onMounted(async () => {
-  await numbersStore.fetchActiveNumbers()
-  if (addressStore.addresses.length === 0) {
-    await addressStore.fetchAddresses()
-  }
+const {
+  passesStore,
+  getForm,
+  toggleDeviceSelection,
+  handleAddressSubmit,
+  handleRevokeRecords,
+  getActiveNumbers
+} = useAddressPassesManager({
+  addresses,
+  fetchAddresses: () => addressStore.fetchAddresses(),
+  fetchAddressesWhenEmpty: true
 })
 
-interface AddressDevice {
-  device_id: number
-  device_name: string
+const isRefreshingAll = computed(() => {
+  return Boolean(addressStore.pending) || passesStore.loading || passesStore.checkingDevices
+})
+
+const handleRefreshAll = async () => {
+  await Promise.all([
+    passesStore.fetchActivePasses(),
+    addressStore.fetchAddresses()
+  ])
+  await passesStore.pingDevices({ forceRefresh: true })
 }
 
-interface AddressItem {
-  address_id: number
-  address_name: string
-  devices?: AddressDevice[]
+const getAddressActiveCount = (addressId: number): number => {
+  return getActiveNumbers(addressId).length
 }
 
-const addressForms = reactive<Record<number, FormState>>({})
-
-const getForm = (addressId: number): FormState => {
-  if (!addressForms[addressId]) {
-    const addr = (addressStore.addresses as AddressItem[]).find(a => a.address_id === addressId)
-    addressForms[addressId] = {
-      carNumber: '',
-      totalHours: 3,
-      comment: '',
-      selectedDeviceIds: addr?.devices?.map((d: AddressDevice) => d.device_id) || [],
-      error: '',
-      submitting: false
-    }
-  }
-  return addressForms[addressId]
+const isPassLimitReached = (addressId: number): boolean => {
+  return getAddressActiveCount(addressId) >= MAX_ACTIVE_PASSES_PER_ADDRESS
 }
 
-const toggleDeviceSelection = (addressId: number, deviceId: number) => {
-  const form = getForm(addressId)
-  const index = form.selectedDeviceIds.indexOf(deviceId)
-  if (index > -1) {
-    form.selectedDeviceIds.splice(index, 1)
-  } else {
-    form.selectedDeviceIds.push(deviceId)
-  }
-}
-
-const handleAddressSubmit = async (addr: AddressItem) => {
-  const form = getForm(addr.address_id)
-  form.error = ''
-
-  const validation = validateCarNumber(form.carNumber)
-  if (!validation.isValid) {
-    form.error = validation.error || 'Неверный формат номера'
+const onSubmitAddress = async (addr: ManagedAddressItem) => {
+  if (isPassLimitReached(addr.address_id)) {
     return
   }
-
-  if (form.selectedDeviceIds.length === 0) {
-    form.error = 'Выберите хотя бы одно устройство'
-    return
-  }
-
-  form.submitting = true
-  const normalizedNumber = normalizeCarNumber(form.carNumber)
-
-  try {
-    await numbersStore.createPass({
-      carNumber: normalizedNumber,
-      totalHours: form.totalHours,
-      comment: form.comment,
-      deviceIds: form.selectedDeviceIds
-    })
-
-    form.carNumber = ''
-    form.comment = ''
-  } catch (err: unknown) {
-    const error = err as { data?: { message?: string }; message?: string }
-    form.error = error.data?.message || error.message || 'Не удалось выписать пропуск'
-  } finally {
-    form.submitting = false
-  }
-}
-
-const handleRevokeRecords = async (records: { id: number | string; deviceId: number }[]) => {
-  const recordIds = records.map(r => r.id)
-  await numbersStore.revokePass(recordIds)
-}
-
-const getActiveNumbers = (addressId: number) => {
-  const addr = (addressStore.addresses as AddressItem[]).find(a => a.address_id === addressId)
-  const deviceIds = addr?.devices?.map((d: AddressDevice) => d.device_id) || []
-  return numbersStore.getNumbersForDevices(deviceIds)
+  await handleAddressSubmit(addr)
 }
 </script>
 
 <template>
   <div class="relative min-h-screen py-2 px-1 sm:px-4">
-
-    <!-- Фоновый паттерн с номерами: поднимаем видимость для светлой темы -->
+    <!-- Фоновый паттерн с номерами -->
     <div
       class="fixed inset-0 pointer-events-none z-0 transition-opacity duration-300 opacity-70 dark:opacity-55 bg-repeat bg-[length:550px_auto]"
       style="background-image: url('/images/background/background-numbers.jpeg');"
     />
 
-    <!-- Облегченный оверлей: в светлой теме легкая полупрозрачная дымка, не перекрывающая паттерн -->
+    <!-- Облегченный оверлей -->
     <div
       class="fixed inset-0 pointer-events-none z-0 bg-gradient-to-b from-slate-100/40 via-slate-100/50 to-slate-200/60 dark:from-neutral-950/45 dark:via-neutral-950/60 dark:to-neutral-900/75"
     />
@@ -125,11 +72,8 @@ const getActiveNumbers = (addressId: number) => {
     <div class="relative z-10 space-y-6 max-w-5xl mx-auto pb-12">
       <!-- Баннер-шапка -->
       <ClientAddressHeader
-        :pending="addressStore.pending"
-        @refresh="async () => {
-          await addressStore.fetchAddresses();
-          await numbersStore.fetchActiveNumbers();
-        }"
+        :pending="isRefreshingAll"
+        @refresh="handleRefreshAll"
       />
 
       <!-- Ошибка загрузки -->
@@ -146,19 +90,31 @@ const getActiveNumbers = (addressId: number) => {
       <!-- Список объектов -->
       <div v-else class="space-y-4">
         <div
-          v-for="addr in addressStore.addresses"
+          v-for="addr in addresses"
           :key="addr.address_id"
           class="bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md border border-neutral-200/80 dark:border-neutral-800/80 rounded-3xl shadow-lg hover:shadow-xl transition-all overflow-hidden"
         >
           <!-- Шапка объекта с устройствами и формой ввода -->
           <ClientAddressCardHeader
+            :address-id="addr.address_id"
             :address-name="addr.address_name"
-            :active-passes-count="getActiveNumbers(addr.address_id).length"
+            :active-passes-count="getAddressActiveCount(addr.address_id)"
             :devices="addr.devices || []"
             :form="getForm(addr.address_id)"
             @toggle-device="toggleDeviceSelection(addr.address_id, $event)"
-            @submit-form="handleAddressSubmit(addr)"
+            @submit-form="onSubmitAddress(addr)"
           />
+
+          <!-- Подсказка о достижении лимита -->
+          <div
+            v-if="isPassLimitReached(addr.address_id)"
+            class="mx-6 mt-4 px-4 py-2.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs font-medium flex items-center gap-2"
+          >
+            <UIcon name="i-lucide-info" class="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span>
+              Достигнут лимит ({{ MAX_ACTIVE_PASSES_PER_ADDRESS }} активных номера на объект). Чтобы добавить новый номер, удалите один из текущих.
+            </span>
+          </div>
 
           <!-- Блок активных номеров -->
           <div class="p-6 pt-2 bg-transparent">

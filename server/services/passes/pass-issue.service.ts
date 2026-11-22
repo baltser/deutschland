@@ -1,10 +1,12 @@
 import { passRepository, type PassRedisRecord } from '#server/repositories/redis/pass.repository'
 import { callDeviceEndpoint } from '#server/utils/devices/device-api'
-import { addDahuaPass } from '#server/utils/devices/dahua.driver' // 💡 Импортируем драйвер Dahua
+import { addDahuaPass } from '#server/utils/devices/dahua.driver'
 import { numberQueue } from '#server/queues/number.queue'
-import { carLogger } from '#server/services/car-logger'
-import { clientLogger } from '#server/services/client-logger'
 import { deviceRepository } from '#server/repositories/prisma/device.repository'
+
+// 💡 Подключаем наши новые доменные логгеры через абсолютные пути
+import { logger } from '#server/services/logger/app'
+import { accessLogger } from '#server/services/logger/access'
 
 export interface IssuePassInput {
   carNumber: string
@@ -33,7 +35,7 @@ export const passIssueService = {
     const { carNumber, totalHours, comment, deviceIds } = input
 
     const recordId = Date.now()
-    const delayMs = totalHours * 3600 * 1000 // Исправлен расчет миллисекунд
+    const delayMs = totalHours * 3600 * 1000
     const normalizedNumber = carNumber.toUpperCase()
     const normalizedComment = comment ? String(comment) : undefined
     const expiresAt = new Date(Date.now() + delayMs).toISOString()
@@ -64,7 +66,9 @@ export const passIssueService = {
 
       if (existingPass && existingPass.status === 'success') {
         const errMsg = 'Этот госномер уже активен на данном устройстве'
-        carLogger.warn(`⚠️ Попытка добавить уже существующий номер ${normalizedNumber} на устройство #${deviceId}`, {
+
+        // 💡 Логируем предупреждение о дубликате в системный логгер (app.log)
+        logger.warn(`⚠️ Попытка добавить уже существующий номер ${normalizedNumber} на устройство #${deviceId}`, {
           action: 'duplicate',
           recordId,
           userId,
@@ -91,11 +95,12 @@ export const passIssueService = {
     const results = await Promise.allSettled(
       validDeviceIds.map(async (deviceId) => {
         const storage = useStorage('redis')
-        // Достаем вендор из кэша (или считаем бевардом по умолчанию)
         const vendor = await storage.getItem<string>(`device:vendor:${deviceId}`) || 'beward'
 
         if (vendor === 'dahua') {
-          // Форматируем даты для Dahua
+          // 💡 Раздельное логирование вендора для администратора
+          logger.info(`[Dahua] Отправка номера ${normalizedNumber} на устройство #${deviceId}`, { deviceId, vendor: 'dahua' })
+
           const beginTimeStr = new Date().toISOString().replace('T', ' ').substring(0, 19)
           const cancelTimeStr = new Date(Date.now() + delayMs).toISOString().replace('T', ' ').substring(0, 19)
 
@@ -105,10 +110,11 @@ export const passIssueService = {
             throw new Error(dahuaRes.error || `Ошибка устройства Dahua #${deviceId}`)
           }
 
-          // Возвращаем успех и recno для сохранения в Redis
           return { success: true, recno: dahuaRes.recno }
         } else {
-          // Стандартный метод для Beward
+          // 💡 Раздельное логирование вендора для администратора
+          logger.info(`[Beward] Отправка CGI запроса для номера ${normalizedNumber} на устройство #${deviceId}`, { deviceId, vendor: 'beward' })
+
           const res = await callDeviceEndpoint(deviceId, 'cgi-bin__lnpr_cgi', {
             method: 'POST',
             body: {
@@ -143,7 +149,6 @@ export const passIssueService = {
       const isFulfilled = result.status === 'fulfilled'
       if (isFulfilled) hasSuccess = true
 
-      // Достаем recno, если камера вернула его (актуально для Dahua)
       const value = isFulfilled ? (result.value as { success: boolean; recno?: number | string }) : undefined
       const deviceRecordId = value?.recno
 
@@ -163,7 +168,7 @@ export const passIssueService = {
         comment: normalizedComment,
         expiresAt,
         status: isFulfilled ? 'success' : 'error',
-        ...(deviceRecordId ? { deviceRecordId } : {}), // 💡 Сохраняем recno для последующего удаления с Dahua
+        ...(deviceRecordId ? { deviceRecordId } : {}),
         ...(clientErrorMessage ? { errorMessage: clientErrorMessage } : {})
       }
 
@@ -171,7 +176,8 @@ export const passIssueService = {
       passRepository.savePass(deviceId, normalizedNumber, passData as PassRedisRecord)
 
       if (isFulfilled) {
-        carLogger.audit('add', 'Номер успешно добавлен на устройство и сохранен в Redis', {
+        // 💡 Аудит успешного добавления через системный логгер (app.log)
+        logger.audit('add', 'Номер успешно добавлен на устройство и сохранен в Redis', {
           action: 'add',
           recordId,
           deviceId,
@@ -183,7 +189,7 @@ export const passIssueService = {
 
         deviceResults.push({ deviceId, addressId, status: 'success' })
 
-        // Ставим задачу на TTL в очередь (BullMQ) — передаем deviceRecordId в джоб, если понадобится при удалении
+        // Ставим задачу на TTL в очередь (BullMQ)
         numberQueue.add(
           'expire-pass',
           {
@@ -193,21 +199,23 @@ export const passIssueService = {
             carNumber: normalizedNumber,
             userId,
             comment: normalizedComment,
-            deviceRecordId // 💡 Передаем в воркер удаления
+            deviceRecordId
           },
           { delay: delayMs, jobId: passId }
         ).catch((err: unknown) => {
-          carLogger.error(`Не удалось поставить задачу TTL в очередь для устройства #${deviceId}:`, err instanceof Error ? err : String(err))
+          logger.error(`Не удалось поставить задачу TTL в очередь для устройства #${deviceId}:`, err instanceof Error ? err : String(err))
         })
 
       } else {
-        carLogger.error(`Не удалось добавить номер на устройство #${deviceId}:`, new Error(rawError), {
+        // 💡 Системная ошибка устройства уходит в app.log
+        logger.error(`Не удалось добавить номер на устройство #${deviceId}:`, new Error(rawError), {
           recordId,
           deviceId,
           carNumber: normalizedNumber
         })
 
-        clientLogger.logEvent({
+        // 💡 Клиентская история пишется строго в отдельный файл через accessLogger (access.log)
+        accessLogger.logEvent({
           userId,
           carNumber: normalizedNumber,
           deviceId,

@@ -3,9 +3,12 @@ export default defineEventHandler(async (event) => {
 
   // Проверяем только защищенные API-маршруты
   const isAdminRoute = path.startsWith('/api/admin/')
-  const isClientOrProfileRoute = path.startsWith('/api/client/') || path.startsWith('/api/profile/')
+  const isPassesOrClientRoute =
+    path.startsWith('/api/passes/') ||
+    path.startsWith('/api/client/') ||
+    path.startsWith('/api/profile/')
 
-  if (isAdminRoute || isClientOrProfileRoute) {
+  if (isAdminRoute || isPassesOrClientRoute) {
     const session = await getUserSession(event)
 
     if (!session?.user) {
@@ -27,8 +30,8 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // Проверка прав для клиента и профиля
-    if (isClientOrProfileRoute && role !== 'admin' && role !== 'client') {
+    // Проверка прав для пропусков, клиента и профиля
+    if (isPassesOrClientRoute && role !== 'admin' && role !== 'client') {
       throw createError({
         statusCode: 403,
         statusMessage: 'Forbidden',

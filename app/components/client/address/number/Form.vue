@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { normalizeCarNumber } from '~/utils/inputCarNumber'
-
-export interface FormState {
-  carNumber: string
-  totalHours: number
-  comment: string
-  selectedDeviceIds: number[]
-  error: string
-  submitting: boolean
-}
+import type { AddressPassFormState } from '~/composables/passes/useAddressPassesManager'
 
 export interface TimeIntervalOption {
   label: string
@@ -16,7 +8,7 @@ export interface TimeIntervalOption {
 }
 
 // Строгая двухсторонняя привязка формы через defineModel
-const form = defineModel<FormState>('form', { required: true })
+const form = defineModel<AddressPassFormState>('form', { required: true })
 
 const emit = defineEmits<{
   submit: []

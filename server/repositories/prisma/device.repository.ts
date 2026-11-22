@@ -3,6 +3,22 @@ import type { Prisma } from '@prisma/client'
 
 export const deviceRepository = {
   /**
+   * Получение списка всех устройств в системе (с опциональным включением адреса)
+   */
+  async findAll() {
+    return prisma.devices.findMany({
+      include: {
+        address: {
+          select: {
+            address_id: true,
+            address_name: true
+          }
+        }
+      },
+      orderBy: { device_id: 'asc' }
+    })
+  },
+  /**
    * Получение конфигурации устройства по ID (IP, порт, доступы)
    * (заменяет старые прямые вызовы getDeviceConfig)
    */

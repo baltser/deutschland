@@ -1,11 +1,51 @@
 <script setup lang="ts">
-defineProps<{
+const props = withDefaults(defineProps<{
   pending?: boolean
-}>()
+  cooldownSeconds?: number
+}>(), {
+  cooldownSeconds: 15
+})
 
-defineEmits<{
+const emit = defineEmits<{
   refresh: []
 }>()
+
+const remainingSeconds = ref(0)
+let timer: ReturnType<typeof setInterval> | null = null
+
+const isCoolingDown = computed(() => remainingSeconds.value > 0)
+
+const startCooldown = () => {
+  remainingSeconds.value = props.cooldownSeconds
+  if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
+
+  timer = setInterval(() => {
+    if (remainingSeconds.value <= 1) {
+      remainingSeconds.value = 0
+      if (timer) {
+        clearInterval(timer)
+        timer = null
+      }
+      return
+    }
+    remainingSeconds.value -= 1
+  }, 1000)
+}
+
+const handleRefresh = () => {
+  if (props.pending || isCoolingDown.value) return
+  startCooldown()
+  emit('refresh')
+}
+
+onUnmounted(() => {
+  if (timer) {
+    clearInterval(timer)
+  }
+})
 </script>
 
 <template>
@@ -30,8 +70,8 @@ defineEmits<{
     <div class="relative z-10">
       <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary-600 dark:text-primary-400 mb-1">
         <span class="relative flex h-2 w-2">
-          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75"/>
-          <span class="relative inline-flex rounded-full h-2 w-2 bg-primary-500"/>
+          <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary-400 opacity-75" />
+          <span class="relative inline-flex rounded-full h-2 w-2 bg-primary-500" />
         </span>
         Система контроля проезда
       </div>
@@ -50,10 +90,11 @@ defineEmits<{
       size="md"
       icon="i-lucide-refresh-cw"
       :loading="pending"
-      class="relative z-10 self-start sm:self-auto bg-white/80 dark:bg-neutral-800/80 hover:bg-white dark:hover:bg-neutral-800 border-slate-300/80 dark:border-neutral-700 text-slate-800 dark:text-neutral-200 shadow-xs backdrop-blur-xs transition-all active:scale-95 rounded-xl font-semibold"
-      @click="$emit('refresh')"
+      :disabled="pending || isCoolingDown"
+      class="relative z-10 min-w-[180px] justify-center self-start sm:self-auto bg-white/80 dark:bg-neutral-800/80 hover:bg-white dark:hover:bg-neutral-800 border-slate-300/80 dark:border-neutral-700 text-slate-800 dark:text-neutral-200 shadow-xs backdrop-blur-xs transition-colors rounded-xl font-semibold disabled:opacity-65 disabled:cursor-not-allowed"
+      @click="handleRefresh"
     >
-      Обновить данные
+      {{ isCoolingDown ? `Обновить (${remainingSeconds}с)` : 'Обновить данные' }}
     </UButton>
   </div>
 </template>

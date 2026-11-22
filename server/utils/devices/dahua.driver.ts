@@ -64,7 +64,7 @@ export async function addDahuaPass(
   carNumber: string,
   beginTime: string,
   cancelTime: string,
-  masterName = 'system'
+  masterName = 'app-dnz'
 ): Promise<{ success: boolean; recno?: number | string; error?: string }> {
   const session = await getDahuaSession(deviceId)
   if (!session) return { success: false, error: 'Не удалось получить сессию Dahua' }

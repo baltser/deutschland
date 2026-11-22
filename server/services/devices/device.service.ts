@@ -1,16 +1,13 @@
 import { addressRepository } from '#server/repositories/prisma/address.repository'
 import { deviceRepository } from '#server/repositories/prisma/device.repository'
 import { callDeviceEndpoint } from '#server/utils/devices/device-api.ts'
-import { logger } from '#server/utils/logger'
-import type { Prisma, DeviceType} from '@prisma/client';
-import {detectDeviceVendor} from "#server/utils/devices/device-detector.ts";
-import {deviceQueue} from "#server/utils/devices/device-queue.ts";
-
-const log = logger.withTag('services:device')
+import { logger } from '#server/services/logger/app'
+import type { Prisma, DeviceType } from '@prisma/client'
+import { detectDeviceVendor } from '#server/utils/devices/device-detector.ts'
+import { deviceQueue } from '#server/utils/devices/device-queue.ts'
 
 export const deviceService = {
   /** Создание нового устройства (камеры/панели) для указанного адреса */
-
   async createDeviceForAddress(
     addressId: number,
     actorUserId: number,
@@ -30,7 +27,6 @@ export const deviceService = {
       })
     }
 
-    // Проверяем существование адреса через репозиторий
     const address = await addressRepository.findById(addressId)
     if (!address) {
       throw createError({
@@ -48,20 +44,26 @@ export const deviceService = {
         login: data.login ? data.login.trim() : null,
         password: data.password ? data.password.trim() : null,
         address: {
-          connect: {address_id: addressId}
+          connect: { address_id: addressId }
         }
       })
 
-      log.success(`Пользователь #${actorUserId} создал устройство "${newDevice.device_name}" для адреса #${addressId}`)
+      logger.info(`[Device] Пользователь #${actorUserId} создал устройство "${newDevice.device_name}" для адреса #${addressId}`, {
+        userId: actorUserId,
+        addressId,
+        deviceId: newDevice.device_id
+      })
       return newDevice
     } catch (err: unknown) {
-      log.error(`Ошибка при создании устройства для адреса #${addressId}:`, err)
+      const error = err instanceof Error ? err : new Error(String(err))
+      logger.error(`[Device] Ошибка при создании устройства для адреса #${addressId}:`, error, { addressId })
       throw createError({
         statusCode: 500,
         message: 'Не удалось сохранить устройство в базу данных',
       })
     }
   },
+
   /** Частичное обновление устройства */
   async updateDevice(
     deviceId: number,
@@ -75,7 +77,6 @@ export const deviceService = {
       password?: string | null
     }
   ) {
-    // 1. Проверяем, существует ли устройство
     const existingDevice = await deviceRepository.findById(deviceId)
     if (!existingDevice) {
       throw createError({
@@ -85,12 +86,11 @@ export const deviceService = {
     }
 
     try {
-      // 2. Подготавливаем данные для апдейта (очищаем от лишних пробелов, если они есть)
       const updateData: Prisma.devicesUpdateInput = {}
 
       if (data.device_name !== undefined) {
         if (!data.device_name.trim()) {
-          throw createError({statusCode: 400, message: 'Название устройства не может быть пустым'})
+          throw createError({ statusCode: 400, message: 'Название устройства не может быть пустым' })
         }
         updateData.device_name = data.device_name.trim()
       }
@@ -111,21 +111,23 @@ export const deviceService = {
         updateData.login = data.login ? data.login.trim() : null
       }
 
-      // Пароль обновляем только если он передан и не пустой (либо явно сбрасывается)
       if (data.password !== undefined) {
         updateData.password = data.password ? data.password.trim() : null
       }
 
-      // 3. Вызываем репозиторий
       const updatedDevice = await deviceRepository.update(deviceId, updateData)
 
-      log.success(`Пользователь #${actorUserId} обновил устройство #${deviceId} ("${updatedDevice.device_name}")`)
+      logger.info(`[Device] Пользователь #${actorUserId} обновил устройство #${deviceId} ("${updatedDevice.device_name}")`, {
+        userId: actorUserId,
+        deviceId
+      })
       return updatedDevice
     } catch (err: unknown) {
       if (typeof err === 'object' && err !== null && 'statusCode' in err) {
         throw err
       }
-      log.error(`Ошибка при обновлении устройства #${deviceId}:`, err)
+      const error = err instanceof Error ? err : new Error(String(err))
+      logger.error(`[Device] Ошибка при обновлении устройства #${deviceId}:`, error, { deviceId })
       throw createError({
         statusCode: 500,
         message: 'Не удалось обновить устройство в базе данных',
@@ -145,28 +147,121 @@ export const deviceService = {
 
     try {
       await deviceRepository.delete(deviceId)
-      log.success(`Пользователь #${actorUserId} удалил устройство #${deviceId} ("${existingDevice.device_name}")`)
-      return {success: true}
+      logger.info(`[Device] Пользователь #${actorUserId} удалил устройство #${deviceId} ("${existingDevice.device_name}")`, {
+        userId: actorUserId,
+        deviceId
+      })
+      return { success: true }
     } catch (err: unknown) {
-      log.error(`Ошибка при удалении устройства #${deviceId}:`, err)
+      const error = err instanceof Error ? err : new Error(String(err))
+      logger.error(`[Device] Ошибка при удалении устройства #${deviceId}:`, error, { deviceId })
       throw createError({
         statusCode: 500,
         message: 'Не удалось удалить устройство из базы данных',
       })
     }
   },
+  /** Пакетный пинг устройств с учетом роли и опционального addressId */
 
+  async pingDevices(
+    userId: number,
+    isAdmin: boolean,
+    addressId?: number,
+    options: { forceRefresh?: boolean } = {}
+  ) {
+    if (options.forceRefresh) {
+      deviceQueue.clearCache()
+    }
+
+    const resolveDeviceIds = async (): Promise<number[]> => {
+      if (addressId !== undefined) {
+        const address = await addressRepository.findById(addressId)
+        if (!address) {
+          throw createError({
+            statusCode: 404,
+            message: 'Адрес не найден'
+          })
+        }
+
+        if (!isAdmin) {
+          const clientAddresses = await addressRepository.findClientAddresses(userId)
+          const hasAccess = clientAddresses.some(addr => Number(addr.address_id) === addressId)
+          if (!hasAccess) {
+            throw createError({
+              statusCode: 403,
+              message: 'Нет доступа к указанному адресу'
+            })
+          }
+        }
+
+        return (address.devices ?? []).map(d => Number(d.device_id))
+      }
+
+      if (isAdmin) {
+        const allAddresses = await addressRepository.findAllWithDevicesAndClients()
+        return allAddresses.flatMap(addr =>
+          (addr.devices ?? []).map(d => Number(d.device_id))
+        )
+      }
+
+      const clientAddresses = await addressRepository.findClientAddresses(userId)
+      return clientAddresses.flatMap(addr =>
+        (addr.devices ?? []).map(d => Number(d.device_id))
+      )
+    }
+
+    const deviceIds = await resolveDeviceIds()
+    const uniqueDeviceIds = Array.from(new Set(deviceIds.filter(Boolean)))
+
+    if (uniqueDeviceIds.length === 0) {
+      return {}
+    }
+
+    const settled = await Promise.allSettled(
+      uniqueDeviceIds.map(async (id) => {
+        const res = await this.pingDevice(id)
+        return {
+          deviceId: id,
+          status: res.status,
+          online: res.status === 200,
+          vendor: res.vendor,
+          ...(res.error ? { error: res.error } : {})
+        }
+      })
+    )
+
+    const statuses: Record<
+      number,
+      { deviceId: number; status: number | null; online: boolean; vendor: string; error?: string }
+    > = {}
+
+    settled.forEach((item, index) => {
+      const id = uniqueDeviceIds[index]
+      if (!id) return
+
+      if (item.status === 'fulfilled') {
+        statuses[id] = item.value
+      } else {
+        statuses[id] = {
+          deviceId: id,
+          status: 500,
+          online: false,
+          vendor: 'unknown',
+          error: item.reason instanceof Error ? item.reason.message : 'Ошибка проверки связи'
+        }
+      }
+    })
+
+    return statuses
+  },
   /** Пинг физического устройства (камеры/панели) через драйвер */
-  async  pingDevice(deviceId: number) {
+  async pingDevice(deviceId: number) {
     const cacheKey = `ping_device_${deviceId}`
 
-    // Оборачиваем всю логику пинга в наш хелпер с кэшем (например, на 30 секунд)
     return await deviceQueue.run(cacheKey, async () => {
-      // 1. Автоматически определяем вендора (через Redis-кэш или зондирование)
       const vendor = await detectDeviceVendor(deviceId)
 
-      // 2. Выбираем правильный эндпоинт в зависимости от вендора
-      let endpoint = 'cgi-bin__ping_cgi~action=status' // по умолчанию бевард
+      let endpoint = 'cgi-bin__ping_cgi~action=status'
       if (vendor === 'dahua') {
         endpoint = 'cgi-bin__magicBox.cgi~action=getSystemInfo'
       }
@@ -174,17 +269,16 @@ export const deviceService = {
       const result = await callDeviceEndpoint(deviceId, endpoint)
 
       if (result.status === null || result.status !== 200) {
-        log.warn(`Ошибка пинга устройства #${deviceId} (вендор: ${vendor})`, {
+        logger.warn(`[Device] Ошибка пинга устройства #${deviceId} (вендор: ${vendor})`, {
           deviceId,
           vendor,
           status: result.status,
           error: result.error,
         })
       } else {
-        log.info(`Успешный пинг устройства #${deviceId}. Вендор: ${vendor}`, { deviceId, vendor })
+        logger.info(`[Device] Успешный пинг устройства #${deviceId}. Вендор: ${vendor}`, { deviceId, vendor })
       }
 
-      // Возвращаем результат вместе с информацией о вендоре
       return {
         ...result,
         vendor

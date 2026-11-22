@@ -1,11 +1,20 @@
 import { Queue, Worker, type Job } from 'bullmq'
 import { getBullMQConnection, registerQueue, registerWorker } from '~~/server/utils/bullmq'
-import { carLogger } from '~~/server/services/car-logger'
-import { clientLogger } from '~~/server/services/client-logger'
 import { callDeviceEndpoint } from '#server/utils/devices/device-api.ts'
-import { removeDahuaPass } from '#server/utils/devices/dahua.driver' // 💡 Импортируем драйвер удаления Dahua
+import { removeDahuaPass } from '#server/utils/devices/dahua.driver'
 
-const log = carLogger.withTag('queue:number')
+// 💡 Подключаем наши новые доменные логгеры через абсолютные пути
+import { logger } from '#server/services/logger/app'
+import { accessLogger } from '#server/services/logger/access'
+import { queueLogger } from '#server/services/logger/queue'
+
+// Создаем дочерний логгер для воркера на базе домена queue
+const log = {
+  info: (msg: string, meta?: Record<string, unknown>) => queueLogger.info(`[Queue:number] ${msg}`, meta),
+  warn: (msg: string, meta?: Record<string, unknown>) => queueLogger.warn(`[Queue:number] ${msg}`, meta),
+  error: (msg: string, error?: Error | string, meta?: Record<string, unknown>) => queueLogger.error(`[Queue:number] ${msg}`, error, meta)
+}
+
 const connection = getBullMQConnection()
 
 export interface NumberJobData {
@@ -16,7 +25,7 @@ export interface NumberJobData {
   userId?: number | string
   comment?: string
   longRetryCount?: number
-  deviceRecordId?: number | string // 💡 Добавили recno для Dahua
+  deviceRecordId?: number | string // recno для Dahua
 }
 
 // Строгий интерфейс данных пропуска в Redis
@@ -31,7 +40,7 @@ export interface PassRedisRecord {
   expiresAt: string
   status: string
   errorMessage?: string
-  deviceRecordId?: number | string // 💡 Добавили recno в Redis-запись
+  deviceRecordId?: number | string // recno в Redis-записи
 }
 
 export const numberQueue = new Queue<NumberJobData>('number-queue', {
@@ -58,7 +67,7 @@ export const numberWorker = new Worker<NumberJobData>(
 
     // 💡 ЕСЛИ КЛЮЧ УПАЛ ИЛИ УДАЛЕН ПРИ ПЕРЕЗАГРУЗКЕ СЕРВЕРА:
     if (!passData) {
-      log.warn(`⚠️ [Worker] Ключ ${redisKey} не найден в Redis (возможно, из-за рестарта сервера). Выполняем принудительное удаление номера с камеры!`, { recordId, deviceId, carNumber })
+      log.warn(`⚠️ Ключ ${redisKey} не найден в Redis (возможно, из-за рестарта сервера). Принудительное удаление номера с камеры!`, { recordId, deviceId, carNumber })
 
       passData = {
         id: `${recordId}_${deviceId}`,
@@ -70,7 +79,7 @@ export const numberWorker = new Worker<NumberJobData>(
         comment: comment || null,
         expiresAt: new Date().toISOString(),
         status: 'deleting',
-        deviceRecordId // Подтягиваем из джоба, если было сохранено
+        deviceRecordId
       }
     }
 
@@ -82,7 +91,7 @@ export const numberWorker = new Worker<NumberJobData>(
       const now = Date.now()
       if (now < expiresTime) {
         const remainingSec = Math.round((expiresTime - now) / 1000)
-        log.info(`[Worker] Пропуск еще активен (осталось ${remainingSec} сек). Пропускаем задачу.`, { redisKey })
+        log.info(`Пропуск еще активен (осталось ${remainingSec} сек). Пропускаем задачу.`, { redisKey })
         return { success: true, note: 'Pass is still active, ignoring premature job' }
       }
     }
@@ -90,7 +99,7 @@ export const numberWorker = new Worker<NumberJobData>(
     // СЦЕНАРИЙ 1: Если запись имеет статус 'error'
     if (passData.status === 'error') {
       await storage.removeItem(redisKey)
-      log.info(`[Worker] 🧹 Очищен просроченный ошибочный пропуск из Redis для устройства #${deviceId}`, { recordId, deviceId, carNumber: normalizedCar })
+      log.info(`🧹 Очищен просроченный ошибочный пропуск из Redis для устройства #${deviceId}`, { recordId, deviceId, carNumber: normalizedCar })
       return { success: true, note: 'Expired error pass cleaned from redis without device call' }
     }
 
@@ -98,14 +107,16 @@ export const numberWorker = new Worker<NumberJobData>(
     if (passData.status !== 'deleting') {
       passData.status = 'deleting'
       await storage.setItem(redisKey, passData)
-      log.info(`[Worker] Статус ключа ${redisKey} изменен на 'deleting'. Запрос на удаление с камеры...`, { deviceId, carNumber: normalizedCar })
+      log.info(`Статус ключа ${redisKey} изменен на 'deleting'. Запрос на удаление с камеры...`, { deviceId, carNumber: normalizedCar })
     }
 
     try {
-      // 💡 ОПРЕДЕЛЯЕМ ВЕНДОР УСТРОЙСТВА И ВЫПОЛНЯЕМ УДАЛЕНИЕ
+      // 💡 ОПРЕДЕЛЯЕМ ВЕНДОР УСТРОЙСТВА И ВЫПОЛНЯЕМ УДАЛЕНИЕ С РАЗДЕЛЬНЫМ ЛОГИРОВАНИЕМ
       const vendor = await storage.getItem<string>(`device:vendor:${deviceId}`) || 'beward'
 
       if (vendor === 'dahua') {
+        log.info(`[Dahua] Удаление просроченного номера ${normalizedCar} с устройства #${deviceId}`, { deviceId, vendor: 'dahua' })
+
         const recno = passData.deviceRecordId || deviceRecordId
         if (recno !== undefined && recno !== null) {
           const dahuaRes = await removeDahuaPass(deviceId, recno)
@@ -116,7 +127,8 @@ export const numberWorker = new Worker<NumberJobData>(
           log.warn(`⚠️ Для камеры Dahua #${deviceId} не найден recno при истечении TTL, пропускаем физическое удаление`, { carNumber: normalizedCar })
         }
       } else {
-        // Стандартное удаление для Beward
+        log.info(`[Beward] Отправка CGI запроса на удаление номера ${normalizedCar} с устройства #${deviceId}`, { deviceId, vendor: 'beward' })
+
         const result = await callDeviceEndpoint(deviceId, 'cgi-bin__lnpr_cgi', {
           method: 'POST',
           body: { action: 'remove', Number: normalizedCar }
@@ -144,7 +156,8 @@ export const numberWorker = new Worker<NumberJobData>(
       // Успешно удалено с камеры — стираем остатки из Redis
       await storage.removeItem(redisKey)
 
-      carLogger.audit('expire', 'Номер успешно удален с камеры и стерт из Redis', {
+      // 💡 Системный аудит истечения срока через app.log
+      logger.audit('expire', 'Номер успешно удален с камеры и стерт из Redis', {
         action: 'expire',
         recordId,
         deviceId,
@@ -154,8 +167,9 @@ export const numberWorker = new Worker<NumberJobData>(
         comment: comment || null
       })
 
+      // 💡 Клиентская история истечения срока пишется в access.log
       if (userId) {
-        clientLogger.logEvent({
+        accessLogger.logEvent({
           userId,
           carNumber: normalizedCar,
           deviceId,
@@ -167,12 +181,14 @@ export const numberWorker = new Worker<NumberJobData>(
           recordId
         })
       }
-      log.info(`[Worker] Успешно удалено: ${normalizedCar} с устройства #${deviceId}`, { recordId })
+
+      log.info(`Успешно удалено: ${normalizedCar} с устройства #${deviceId}`, { recordId })
       return { success: true }
 
     } catch (err: unknown) {
+      // Безопасная типизация ошибки без TS7022
       const error = err instanceof Error ? err : new Error(String(err))
-      log.error(`[Worker Error] Не удалось удалить номер ${normalizedCar} с устройства #${deviceId}:`, error)
+      log.error(`Не удалось удалить номер ${normalizedCar} с устройства #${deviceId}:`, error)
       throw error
     }
   },

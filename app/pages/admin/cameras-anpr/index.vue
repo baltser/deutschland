@@ -1,46 +1,49 @@
+<!-- app/pages/admin/cameras-anpr.vue -->
 <script setup lang="ts">
 import { useAdminAddressesStore } from '~/stores/admin/addresses'
-import { useAdminPassesStore } from '~/stores/admin/passes'
-import { validateCarNumber, normalizeCarNumber } from '~/utils/inputCarNumber'
-import type { FormState } from '~/components/client/address/number/Form.vue'
+import {
+  useAddressPassesManager,
+  type ManagedAddressDevice,
+  type ManagedAddressItem
+} from '~/composables/passes/useAddressPassesManager'
 
 definePageMeta({ layout: 'admin' })
 
 const addressStore = useAdminAddressesStore()
-const passesStore = useAdminPassesStore()
+const addresses = computed(() => (addressStore.addresses as ManagedAddressItem[]) ?? [])
 
 useSeoMeta({
   title: 'Управление пропусками и мониторинг камер',
-  description: 'Панель администратора: список объектов, статистика устройств и контроль доступов',
+  description: 'Панель администратора: список объектов, статистика устройств и контроль доступов'
 })
 
 const searchQuery = ref<string>('')
-const activeAddressId = ref<number | null>(null) // ID выбранного для развертывания адреса
+const activeAddressId = ref<number | null>(null)
 
-onMounted(async () => {
-  // Грузим только легкие данные из базы — никаких сетевых запросов к камерам при открытии!
-  await passesStore.fetchActiveNumbers()
-  if (addressStore.addresses.length === 0) {
-    await addressStore.fetchAddresses()
-  }
+const {
+  passesStore,
+  getForm,
+  toggleDeviceSelection,
+  handleAddressSubmit,
+  handleRevokeRecords,
+  getActiveNumbers
+} = useAddressPassesManager({
+  addresses,
+  fetchAddresses: () => addressStore.fetchAddresses(),
+  fetchAddressesWhenEmpty: true
 })
 
-interface AddressDevice {
-  device_id: number
-  device_name: string
-  device_type: string
-  ip?: string
+const getAllDevices = (): ManagedAddressDevice[] => {
+  return addresses.value.flatMap(addr => addr.devices ?? [])
 }
 
-interface AddressItem {
-  address_id: number
-  address_name: string
-  devices?: AddressDevice[]
+const checkAllDevicesStatus = async (): Promise<void> => {
+  await passesStore.pingDevices({ forceRefresh: true })
 }
 
-// Статистика устройств на основе данных из стора
+// Статистика устройств
 const deviceStats = computed(() => {
-  const allDevices = (addressStore.addresses as AddressItem[]).flatMap(addr => addr.devices ?? [])
+  const allDevices = getAllDevices()
   const total = allDevices.length
   let online = 0
   let offline = 0
@@ -48,7 +51,7 @@ const deviceStats = computed(() => {
   for (const device of allDevices) {
     const state = passesStore.deviceStatuses[device.device_id]
     if (!state) continue
-    if (state.status === 200) {
+    if (state.online) {
       online++
     } else {
       offline++
@@ -63,93 +66,17 @@ const deviceStats = computed(() => {
   }
 })
 
-// Фильтрация полного списка объектов по поисковому запросу
+// Фильтрация объектов по поиску
 const filteredAddresses = computed(() => {
-  const list = addressStore.addresses as AddressItem[]
   const query = searchQuery.value.trim().toLowerCase()
+  if (!query) return addresses.value
 
-  if (!query) return list
-
-  return list.filter(addr => {
+  return addresses.value.filter((addr) => {
     const matchAddress = addr.address_name.toLowerCase().includes(query)
     const matchDevice = addr.devices?.some(d => d.device_name.toLowerCase().includes(query))
     return matchAddress || matchDevice
   })
 })
-
-const addressForms = reactive<Record<number, FormState>>({})
-
-const getForm = (addressId: number): FormState => {
-  if (!addressForms[addressId]) {
-    const addr = (addressStore.addresses as AddressItem[]).find(a => a.address_id === addressId)
-    addressForms[addressId] = {
-      carNumber: '',
-      totalHours: 3,
-      comment: '',
-      selectedDeviceIds: addr?.devices?.map((d: AddressDevice) => d.device_id) || [],
-      error: '',
-      submitting: false
-    }
-  }
-  return addressForms[addressId]
-}
-
-const toggleDeviceSelection = (addressId: number, deviceId: number): void => {
-  const form = getForm(addressId)
-  const index = form.selectedDeviceIds.indexOf(deviceId)
-  if (index > -1) {
-    form.selectedDeviceIds.splice(index, 1)
-  } else {
-    form.selectedDeviceIds.push(deviceId)
-  }
-}
-
-const handleAddressSubmit = async (addr: AddressItem): Promise<void> => {
-  const form = getForm(addr.address_id)
-  form.error = ''
-
-  const validation = validateCarNumber(form.carNumber)
-  if (!validation.isValid) {
-    form.error = validation.error || 'Неверный формат номера'
-    return
-  }
-
-  if (form.selectedDeviceIds.length === 0) {
-    form.error = 'Выберите хотя бы одно устройство'
-    return
-  }
-
-  form.submitting = true
-  const normalizedNumber = normalizeCarNumber(form.carNumber)
-
-  try {
-    await passesStore.createPass({
-      carNumber: normalizedNumber,
-      totalHours: form.totalHours,
-      comment: form.comment,
-      deviceIds: form.selectedDeviceIds
-    })
-
-    form.carNumber = ''
-    form.comment = ''
-  } catch (err: unknown) {
-    const error = err as { data?: { message?: string }; message?: string }
-    form.error = error.data?.message ?? error.message ?? 'Не удалось выписать пропуск'
-  } finally {
-    form.submitting = false
-  }
-}
-
-const handleRevokeRecords = async (records: Array<{ id: number | string; deviceId: number }>): Promise<void> => {
-  const recordIds = records.map(r => r.id)
-  await passesStore.revokePass(recordIds)
-}
-
-const getActiveNumbers = (addressId: number) => {
-  const addr = (addressStore.addresses as AddressItem[]).find(a => a.address_id === addressId)
-  const deviceIds = addr?.devices?.map((d: AddressDevice) => d.device_id) || []
-  return passesStore.getNumbersForDevices(deviceIds)
-}
 </script>
 
 <template>
@@ -183,7 +110,7 @@ const getActiveNumbers = (addressId: number) => {
               variant="subtle"
               size="sm"
               :loading="passesStore.checkingDevices"
-              @click="passesStore.checkAllDevicesStatus"
+              @click="checkAllDevicesStatus"
             >
               Проверить связи
             </UButton>
@@ -192,11 +119,8 @@ const getActiveNumbers = (addressId: number) => {
               color="neutral"
               variant="subtle"
               size="sm"
-              :loading="addressStore.loading || passesStore.loading"
-              @click="async () => {
-                await addressStore.fetchAddresses();
-                await passesStore.fetchActiveNumbers();
-              }"
+              :loading="passesStore.loading"
+              @click="passesStore.fetchActivePasses()"
             >
               Обновить данные
             </UButton>
@@ -297,6 +221,7 @@ const getActiveNumbers = (addressId: number) => {
             </div>
 
             <ClientAddressCardHeader
+              :address-id="addr.address_id"
               :address-name="addr.address_name"
               :active-passes-count="getActiveNumbers(addr.address_id).length"
               :devices="addr.devices || []"

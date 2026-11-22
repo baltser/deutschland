@@ -37,8 +37,9 @@ export const passHistoryService = {
       return []
     }
 
+    // Чистый поиск только по новому домену access
     const logFiles = fs.readdirSync(logsDir)
-      .filter(file => file.startsWith('client-passes'))
+      .filter(file => file.startsWith('access'))
       .map(file => path.join(logsDir, file))
 
     const rawEvents: RawLogEvent[] = []
@@ -54,20 +55,23 @@ export const passHistoryService = {
           if (!line.trim()) continue
           const entry = JSON.parse(line) as ParsedLogLine
 
-          const logData = entry.msg?.includes('Client pass event') ? entry : (entry.userId ? entry : entry)
-          const targetUserId = logData.userId || entry.userId
+          // Проверяем сообщение от нашего нового accessLogger
+          const isAccessEvent = entry.msg?.includes('Access event')
+          if (!isAccessEvent) continue
+
+          const targetUserId = entry.userId
 
           if (isAdmin || (targetUserId && Number(targetUserId) === userId)) {
             rawEvents.push({
-              time: Number(logData.time || entry.time || Date.now()),
-              carNumber: String(logData.carNumber || entry.carNumber || ''),
-              deviceId: Number(logData.deviceId || entry.deviceId || 0),
-              addressId: logData.addressId || entry.addressId ? Number(logData.addressId || entry.addressId) : undefined,
-              action: String(logData.action || entry.action || ''),
-              status: String(logData.status || entry.status || ''),
-              label: String(logData.label || entry.label || ''),
-              comment: (logData.comment || entry.comment || null) as string | null,
-              recordId: logData.recordId || entry.recordId
+              time: Number(entry.time || Date.now()),
+              carNumber: String(entry.carNumber || ''),
+              deviceId: Number(entry.deviceId || 0),
+              addressId: entry.addressId ? Number(entry.addressId) : undefined,
+              action: String(entry.action || ''),
+              status: String(entry.status || ''),
+              label: String(entry.label || ''),
+              comment: (entry.comment || null) as string | null,
+              recordId: entry.recordId
             })
           }
         } catch {

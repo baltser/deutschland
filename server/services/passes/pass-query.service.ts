@@ -2,10 +2,11 @@ import { passRepository } from '#server/repositories/redis/pass.repository'
 
 export const passQueryService = {
   /**
-   * Получение и группировка активных пропусков для отображения клиенту
+   * Получение и группировка актуальных (не истёкших) активных пропусков
    */
   async getActivePassesGrouped() {
     const activePasses = await passRepository.getAllActivePasses()
+    const now = Date.now()
 
     interface GroupRecord {
       id: string | number
@@ -26,6 +27,14 @@ export const passQueryService = {
     for (const item of activePasses) {
       const data = item.data
       if (!data || data.status === 'deleting') continue
+
+      // Отсекаем уже истёкшие пропуска, даже если Redis/BullMQ ещё не завершили очистку
+      if (data.expiresAt) {
+        const expiresAtMs = new Date(data.expiresAt).getTime()
+        if (!Number.isNaN(expiresAtMs) && expiresAtMs <= now) {
+          continue
+        }
+      }
 
       const groupKey = `${data.carNumber}_${data.recordId || data.expiresAt}`
 

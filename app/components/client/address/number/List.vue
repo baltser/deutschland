@@ -15,12 +15,10 @@ defineProps<{
 const emit = defineEmits<{
   revoke: [records: { id: number | string; deviceId: number }[]]
 }>()
-
 </script>
 
 <template>
   <div class="space-y-6 pt-2">
-    <!-- Секция активных номеров -->
     <div class="space-y-2">
       <div class="flex items-center justify-between">
         <span class="text-xs font-bold uppercase tracking-wider text-neutral-400">
@@ -31,7 +29,7 @@ const emit = defineEmits<{
       <div v-if="activeNumbers.length > 0" class="grid grid-cols-1 gap-2">
         <AddressNumberItem
           v-for="item in activeNumbers.slice().reverse()"
-          :key="item.carNumber"
+          :key="`${item.carNumber}-${item.expiresAt}`"
           :number-item="item"
           :devices="devices"
           @revoke="emit('revoke', $event)"

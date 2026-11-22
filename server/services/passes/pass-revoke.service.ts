@@ -1,8 +1,10 @@
 import { passRepository, type PassRedisRecord } from '#server/repositories/redis/pass.repository'
 import { callDeviceEndpoint } from '#server/utils/devices/device-api'
 import { removeDahuaPass } from '#server/utils/devices/dahua.driver'
-import { carLogger } from '#server/services/car-logger'
-import { clientLogger } from '#server/services/client-logger'
+
+// 💡 Подключаем наши новые доменные логгеры через абсолютные пути
+import { logger } from '#server/services/logger/app'
+import { accessLogger } from '#server/services/logger/access'
 
 export const passRevokeService = {
   /** Отзыв/удаление пропуска пользователем или администратором */
@@ -31,7 +33,8 @@ export const passRevokeService = {
       throw createError({ statusCode: 403, message: 'У вас нет прав на удаление этого пропуска' })
     }
 
-    carLogger.audit('delete', `Пользователь отзывает пропуск`, {
+    // 💡 Системный аудит отзыва через app.log
+    logger.audit('delete', `Пользователь отзывает пропуск`, {
       action: 'delete',
       userId: currentUserId,
       addressId: passData.addressId,
@@ -46,14 +49,15 @@ export const passRevokeService = {
       if (passData.status === 'error') {
         await passRepository.removeByKey(targetKey)
 
-        carLogger.audit('delete', `Ошибка-пропуск успешно очищена из Redis без запроса на камеру`, {
+        logger.audit('delete', `Ошибка-пропуск успешно очищена из Redis без запроса на камеру`, {
           action: 'delete',
           userId: currentUserId,
           deviceId: passData.deviceId,
           carNumber: passData.carNumber
         })
 
-        clientLogger.logEvent({
+        // 💡 Логируем событие для клиента через access.log
+        accessLogger.logEvent({
           userId: currentUserId,
           carNumber: passData.carNumber,
           deviceId: passData.deviceId,
@@ -73,23 +77,27 @@ export const passRevokeService = {
       const vendor = await storage.getItem<string>(`device:vendor:${passData.deviceId}`) || 'beward'
 
       if (vendor === 'dahua') {
-        // Для Dahua удаляем по сохраненному recno (deviceRecordId)
+        // 💡 Логируем работу с Dahua для администратора
+        logger.info(`[Dahua] Удаление номера ${passData.carNumber} с устройства #${passData.deviceId}`, { deviceId: passData.deviceId, vendor: 'dahua' })
+
         const recno = passData.deviceRecordId
         if (recno !== undefined && recno !== null) {
           const dahuaRes = await removeDahuaPass(passData.deviceId, recno)
           if (!dahuaRes.success) {
-            carLogger.warn(`⚠️ Устройство Dahua ответило ошибкой при удалении, но стираем из Redis: ${dahuaRes.error}`, {
+            logger.warn(`⚠️ Устройство Dahua ответило ошибкой при удалении, но стираем из Redis: ${dahuaRes.error}`, {
               deviceId: passData.deviceId,
               carNumber: passData.carNumber
             })
           }
         } else {
-          carLogger.warn(`⚠️ Для камеры Dahua #${passData.deviceId} не найден recno в Redis, пропускаем физическое удаление`, {
+          logger.warn(`⚠️ Для камеры Dahua #${passData.deviceId} не найден recno в Redis, пропускаем физическое удаление`, {
             carNumber: passData.carNumber
           })
         }
       } else {
-        // Стандартный метод удаления для Beward
+        // 💡 Логируем работу с Beward для администратора
+        logger.info(`[Beward] Отправка запроса удаления номера ${passData.carNumber} на устройство #${passData.deviceId}`, { deviceId: passData.deviceId, vendor: 'beward' })
+
         const result = await callDeviceEndpoint(passData.deviceId, 'cgi-bin__lnpr_cgi', {
           method: 'POST',
           body: {
@@ -99,7 +107,7 @@ export const passRevokeService = {
         })
 
         if (result.status !== 200) {
-          carLogger.warn(`⚠️ Устройство ответило ошибкой при удалении, но стираем из Redis: ${result.error}`, {
+          logger.warn(`⚠️ Устройство ответило ошибкой при удалении, но стираем из Redis: ${result.error}`, {
             deviceId: passData.deviceId,
             carNumber: passData.carNumber
           })
@@ -109,7 +117,7 @@ export const passRevokeService = {
       // 4. Удаляем из Redis через репозиторий
       await passRepository.removeByKey(targetKey)
 
-      carLogger.audit('delete', `Пропуск успешно отозван пользователем`, {
+      logger.audit('delete', `Пропуск успешно отозван пользователем`, {
         action: 'delete',
         userId: currentUserId,
         addressId: passData.addressId,
@@ -119,7 +127,8 @@ export const passRevokeService = {
         comment: passData.comment || null
       })
 
-      clientLogger.logEvent({
+      // 💡 Клиентское событие отзыва пишется строго в access.log
+      accessLogger.logEvent({
         userId: currentUserId,
         carNumber: passData.carNumber,
         deviceId: passData.deviceId,
@@ -134,8 +143,11 @@ export const passRevokeService = {
       return { success: true, message: 'Пропуск успешно отозван' }
 
     } catch (error: unknown) {
-      const err = error as Error
-      carLogger.error(`[API Error] Ошибка при отзыве пропуска:`, err)
+
+      const err = error instanceof Error ? error : new Error(String(error))
+
+      logger.error(`[API Error] Ошибка при отзыве пропуска:`, err)
+
       if (targetKey) {
         await passRepository.removeByKey(targetKey)
       }

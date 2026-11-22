@@ -2,22 +2,17 @@ import bcrypt from 'bcryptjs'
 import { userRepository } from '#server/repositories/prisma/user.repository'
 import { tokenRepository } from '#server/repositories/redis/token.repository'
 import { normalizeAndValidatePhone } from '#server/utils/phone'
-import { logger } from '#server/utils/logger'
-
-const log = logger.withTag('services:auth:registration')
+import { authLogger } from '#server/services/logger/auth' // 💡 Подключаем новый доменный логгер
 
 export const registrationService = {
-  /**
-   * Инициализация звонка подтверждения через uCaller
-   */
+  /** Инициализация звонка подтверждения через uCaller   */
   async initRegistration(rawPhone: string, passwordPlain: string) {
     const phone = normalizeAndValidatePhone(rawPhone)
 
-    // 1. Проверяем, существует ли сотрудник/клиент в базе, заведен ли админом
     const existingUser = await userRepository.findByPhone(phone)
 
     if (!existingUser) {
-      log.warn(`Попытка регистрации с незарегистрированным номером: ${phone}`)
+      authLogger.warn(`Попытка регистрации с незарегистрированным номером: ${phone}`, { phone, action: 'registration_init_error' })
       throw createError({
         statusCode: 403,
         message: 'Номер телефона не найден в системе. Обратитесь к администратору.'
@@ -25,7 +20,7 @@ export const registrationService = {
     }
 
     if (existingUser.activated_at !== null) {
-      log.warn(`Попытка повторной активации уже активного аккаунта: ${phone}`)
+      authLogger.warn(`Попытка повторной активации уже активного аккаунта: ${phone}`, { phone, action: 'registration_init_error' })
       throw createError({
         statusCode: 409,
         message: 'Этот аккаунт уже активирован. Пожалуйста, выполните вход.'
@@ -35,7 +30,6 @@ export const registrationService = {
     const secretKey = process.env.UCALLER_SECRET_KEY
     const serviceId = process.env.UCALLER_SERVICE_ID
 
-    // 2. Запрос к uCaller API
     let res
     try {
       res = await $fetch<{ status?: boolean; code?: string; error?: string; ucaller_id?: string }>('https://api.ucaller.ru/v1.0/initCall', {
@@ -45,8 +39,8 @@ export const registrationService = {
         },
         params: { phone }
       })
-    } catch (err) {
-      log.error(`Ошибка связи с uCaller для ${phone}:`, err)
+    } catch (err: unknown) {
+      authLogger.error(`Ошибка связи с uCaller для ${phone}:`, err instanceof Error ? err : String(err), { phone })
       throw createError({
         statusCode: 502,
         message: 'Ошибка связи с сервисом звонков uCaller'
@@ -55,14 +49,13 @@ export const registrationService = {
 
     if (!res || res.status === false) {
       const errorMsg = res?.error || 'Не удалось инициировать звонок'
-      log.error(`uCaller отклонил запрос для ${phone}: ${errorMsg}`)
+      authLogger.error(`uCaller отклонил запрос для ${phone}: ${errorMsg}`, undefined, { phone })
       throw createError({
         statusCode: 400,
         message: errorMsg
       })
     }
 
-    // 3. Хэшируем пароль и сохраняем черновик в Redis через наш tokenRepository
     const hashedPassword = await bcrypt.hash(passwordPlain, 10)
 
     const registrationPayload = {
@@ -72,9 +65,9 @@ export const registrationService = {
       user_id: existingUser.user_id
     }
 
-    await tokenRepository.setPendingRegistration(phone, registrationPayload, 360) // живет 6 минут
+    await tokenRepository.setPendingRegistration(phone, registrationPayload, 360)
 
-    log.success(`Черновик регистрации успешно создан для клиента ${phone}`)
+    authLogger.info(`✨ Черновик регистрации успешно создан для клиента ${phone}`, { phone, action: 'registration_init' })
 
     return {
       success: true,
@@ -90,7 +83,6 @@ export const registrationService = {
     const phone = normalizeAndValidatePhone(rawPhone)
     const cleanCode = code.trim()
 
-    // 1. Достаем черновик из Redis через репозиторий
     interface PendingRegData {
       code: string
       phone: string
@@ -101,6 +93,7 @@ export const registrationService = {
     const pendingData = await tokenRepository.getPendingRegistration<PendingRegData>(phone)
 
     if (!pendingData) {
+      authLogger.warn(`Срок действия кода подтверждения истек для ${phone}`, { phone, action: 'registration_verify_error' })
       throw createError({
         statusCode: 400,
         message: 'Время действия кода истекло. Запросите звонок повторно.'
@@ -108,16 +101,15 @@ export const registrationService = {
     }
 
     if (String(pendingData.code) !== cleanCode) {
+      authLogger.warn(`Неверный код подтверждения для ${phone}`, { phone, action: 'registration_verify_error' })
       throw createError({
         statusCode: 400,
         message: 'Неверный код подтверждения из звонка'
       })
     }
 
-    // 2. Удаляем использованный токен из Redis
     await tokenRepository.deletePendingRegistration(phone)
 
-    // 3. Проверяем пользователя в БД
     const existingUser = await userRepository.findById(pendingData.user_id)
     if (!existingUser) {
       throw createError({
@@ -126,7 +118,6 @@ export const registrationService = {
       })
     }
 
-    // 4. Активируем пользователя (сохраняем пароль и дату активации) через userRepository
     const updatedUser = await userRepository.update(
       existingUser.user_id,
       {
@@ -141,7 +132,12 @@ export const registrationService = {
       }
     )
 
-    log.success(`✅ Аккаунт успешно активирован для пользователя ID: ${updatedUser.user_id} -- ${updatedUser.user_name}`)
+    authLogger.info(`✅ Аккаунт успешно активирован для пользователя ID: ${updatedUser.user_id} -- ${updatedUser.user_name}`, {
+      userId: updatedUser.user_id,
+      phone,
+      role: updatedUser.role_name,
+      action: 'registration_success'
+    })
 
     return {
       success: true,
