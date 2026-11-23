@@ -1,4 +1,28 @@
 <script setup lang="ts">
+interface LogEntry {
+  time?: string | number
+  formattedTime?: string
+  msg?: string
+  action?: string
+  status?: string
+  error?: string
+  comment?: string
+  carNumber?: string
+  phone?: string
+  role?: string
+  deviceId?: number | string
+  addressId?: number | string
+  userId?: number | string
+  recordId?: string | number
+  [key: string]: unknown
+}
+
+interface LogsResponse {
+  domain: string
+  logs: LogEntry[]
+  total: number
+}
+
 definePageMeta({ layout: 'admin' })
 
 useSeoMeta({
@@ -12,20 +36,20 @@ const selectedFilter = ref<string>('all')
 const limit = ref(100)
 
 // Запрашиваем логи с бэкенда с учетом выбранного домена
-const { data, pending, refresh } = useFetch('/api/admin/logs', {
+const { data, pending, refresh } = useFetch<LogsResponse>('/api/admin/logs', {
   query: { domain: selectedDomain, search: searchQuery, limit },
   watch: [selectedDomain, searchQuery, limit]
 })
 
 // Умная фильтрация в зависимости от выбранного домена и типа события
-const filteredLogs = computed(() => {
+const filteredLogs = computed<LogEntry[]>(() => {
   if (!data.value?.logs) return []
   if (selectedFilter.value === 'all') return data.value.logs
 
-  return data.value.logs.filter((log: any) => {
+  return data.value.logs.filter((log: LogEntry) => {
     if (selectedFilter.value === 'success') return log.status === 'success' || log.action === 'add' || log.action === 'login'
     if (selectedFilter.value === 'warning') return log.status === 'warning' || log.action === 'duplicate'
-    if (selectedFilter.value === 'error') return log.status === 'error' || log.action === 'error' || log.error
+    if (selectedFilter.value === 'error') return log.status === 'error' || log.action === 'error' || Boolean(log.error)
     if (selectedFilter.value === 'add') return log.action === 'add'
     if (selectedFilter.value === 'expire') return log.action === 'expire'
     if (selectedFilter.value === 'delete') return log.action === 'delete'
@@ -35,7 +59,7 @@ const filteredLogs = computed(() => {
 })
 
 // Конфигурация внешнего вида записи в зависимости от её свойств
-function getLogConfig(row: any) {
+function getLogConfig(row: LogEntry) {
   // Ошибки
   if (row.status === 'error' || row.action === 'error' || row.error || row.action === 'failed_login') {
     return {
