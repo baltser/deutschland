@@ -17,6 +17,7 @@ export default defineEventHandler(async (event): Promise<AdminUserUpdateResponse
     user_name?: string
     role_name?: UserRole
     avatar_path?: string | null
+    is_company?: boolean
   } = {}
 
   if (body.user_name !== undefined && body.user_name !== null) {
@@ -35,6 +36,10 @@ export default defineEventHandler(async (event): Promise<AdminUserUpdateResponse
     }
 
     updateData.role_name = normalizedRole as UserRole
+  }
+
+  if (body.is_company !== undefined) {
+    updateData.is_company = Boolean(body.is_company)   // 👈
   }
 
   if (body.avatar_path !== undefined) {
@@ -56,7 +61,8 @@ export default defineEventHandler(async (event): Promise<AdminUserUpdateResponse
       phone: updatedUser.phone,
       role_name: updatedUser.role_name,
       avatar_path: updatedUser.avatar_path ?? null,
-      activated_at: updatedUser.activated_at ?? null
+      activated_at: updatedUser.activated_at ?? null,
+      is_company: updatedUser.is_company ?? false
     }
   }
 })

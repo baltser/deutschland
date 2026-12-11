@@ -10,8 +10,9 @@ dist
 node_modules
 
 # Logs
-/logs
+logs/
 *.log
+!app/pages/admin/logs/**
 
 # Misc
 .DS_Store

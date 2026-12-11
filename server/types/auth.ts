@@ -6,6 +6,8 @@ declare module '#auth-utils' {
     user_name: string | null
     role_name: string
     avatar_path: string | null
+    is_company?: boolean
+
   }
 }
 
@@ -16,6 +18,7 @@ export interface SessionUser {
   user_name: string | null
   role_name: UserRole | string
   avatar_path: string | null
+  is_company?: boolean
 }
 
 // 2. Данные для авторизации / логина

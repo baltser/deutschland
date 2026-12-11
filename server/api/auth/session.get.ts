@@ -12,7 +12,8 @@ export default defineEventHandler(async (event): Promise<SessionResponse> => {
       user_id: session.user.user_id,
       user_name: session.user.user_name || null,
       role_name: session.user.role_name,
-      avatar_path: session.user.avatar_path || null
+      avatar_path: session.user.avatar_path || null,
+      is_company: session.user.is_company ?? false
     }
   }
 })

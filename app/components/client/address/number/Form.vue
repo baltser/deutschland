@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { normalizeCarNumber } from '~/utils/inputCarNumber'
 import type { AddressPassFormState } from '~/composables/passes/useAddressPassesManager'
+import { useAuthSessionStore } from '~/stores/auth/session'
 
 export interface TimeIntervalOption {
   label: string
@@ -14,15 +15,28 @@ const emit = defineEmits<{
   submit: []
 }>()
 
-// Строго типизированный список интервалов доступа
-const timeIntervals: readonly TimeIntervalOption[] = [
-  { label: '3 мин.', hours: 3 / 60 },
-  { label: '5 мин.', hours: 5 / 60 },
-  { label: '3 ч.', hours: 3 },
-  { label: '6 ч.', hours: 6 },
-  { label: '12 ч.', hours: 12 },
-  { label: '24 ч.', hours: 24 }
-] as const
+// 👇 Достаём признак «компания» прямо из сессии
+const authStore = useAuthSessionStore()
+const isCompany = computed(() => authStore.isCompany)
+
+// 👇 Список интервалов теперь вычисляемый: компаниям доступны длинные периоды
+const timeIntervals = computed<readonly TimeIntervalOption[]>(() => {
+  const base: TimeIntervalOption[] = [
+    { label: '3 ч.', hours: 3 },
+    { label: '6 ч.', hours: 6 },
+    { label: '12 ч.', hours: 12 },
+    { label: '24 ч.', hours: 24 }
+  ]
+
+  if (!isCompany.value) return base
+
+  return [
+    ...base,
+    { label: '3 дня', hours: 72 },
+    { label: '4 дня', hours: 96 },
+    { label: '5 дней', hours: 120 }
+  ]
+})
 
 const handleCarNumberInput = (value: string) => {
   form.value.carNumber = normalizeCarNumber(value)

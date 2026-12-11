@@ -12,6 +12,8 @@ export const useAuthSessionStore = defineStore('authSession', () => {
   const isInstaller = computed(() => roleName.value === 'installer')
   const isClient = computed(() => roleName.value === 'client')
 
+  const isCompany = computed(() => Boolean(user.value?.is_company))
+
   async function initSession() {
     if (isLoaded.value) return
     try {
@@ -39,6 +41,7 @@ export const useAuthSessionStore = defineStore('authSession', () => {
     isAdmin,
     isInstaller,
     isClient,
+    isCompany,
     initSession,
     logout
   }

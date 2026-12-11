@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { useClientAddressesStore } from '~/stores/client/addresses'
 import { useAddressPassesManager, type ManagedAddressItem } from '~/composables/passes/useAddressPassesManager'
+import { useAuthSessionStore } from '~/stores/auth/session'
 
 definePageMeta({ layout: 'client' })
 
 const MAX_ACTIVE_PASSES_PER_ADDRESS = 2
+
+const authStore = useAuthSessionStore()
+const isCompany = computed(() => authStore.isCompany)
 
 const addressStore = useClientAddressesStore()
 const addresses = computed(() => (addressStore.addresses as ManagedAddressItem[]) ?? [])
@@ -43,7 +47,9 @@ const getAddressActiveCount = (addressId: number): number => {
   return getActiveNumbers(addressId).length
 }
 
+// 👇 Компаниям лимит не применяем
 const isPassLimitReached = (addressId: number): boolean => {
+  if (isCompany.value) return false
   return getAddressActiveCount(addressId) >= MAX_ACTIVE_PASSES_PER_ADDRESS
 }
 
@@ -103,7 +109,7 @@ const onSubmitAddress = async (addr: ManagedAddressItem) => {
             @submit-form="onSubmitAddress(addr)"
           />
 
-          <!-- Подсказка о достижении лимита -->
+          <!-- Подсказка о достижении лимита (не показывается компаниям, т.к. isPassLimitReached = false) -->
           <div
             v-if="isPassLimitReached(addr.address_id)"
             class="mx-6 mt-4 px-4 py-2.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-amber-800 dark:text-amber-300 text-xs font-medium flex items-center gap-2"

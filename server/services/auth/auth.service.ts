@@ -1,11 +1,10 @@
 import bcrypt from 'bcryptjs'
 import { userRepository } from '#server/repositories/prisma/user.repository'
-import { authLogger } from '#server/services/logger/auth' // 💡 Подключаем новый доменный логгер
+import { authLogger } from '#server/services/logger/auth'
 
 export const authService = {
-  /**
-   * Аутентификация пользователя по телефону и паролю
-   */
+  /** Аутентификация пользователя по телефону и паролю */
+
   async login(phone: string, passwordPlain: string) {
     const cleanPhone = phone.trim()
 
@@ -40,7 +39,8 @@ export const authService = {
       user_id: user.user_id,
       role_name: user.role_name,
       user_name: user.user_name || null,
-      avatar_path: user.avatar_path || null
+      avatar_path: user.avatar_path || null,
+      is_company: user.is_company ?? false
     }
   }
 }

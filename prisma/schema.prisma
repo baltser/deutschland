@@ -28,6 +28,7 @@ model users {
   password          String?
   role_name         UserRole
   avatar_path       String?
+  is_company        Boolean   @default(false)
   activated_at      DateTime? @default(now())
   email_verified_at DateTime?
 

@@ -7,6 +7,7 @@ import type { StaffUser, ClientUser, ClientAddressRelation, UserRole } from '~/t
 export type UserEditTarget = (StaffUser | ClientUser) & {
   role_name?: UserRole | string
   addresses?: ClientAddressRelation[]
+  is_company?: boolean
 }
 
 export function useUserEditForm(getTargetUser: () => UserEditTarget | null, onClose: () => void) {
@@ -21,7 +22,8 @@ export function useUserEditForm(getTargetUser: () => UserEditTarget | null, onCl
     role_name: '',
     avatar_path: null as string | null,
     newAvatarFile: null as File | null,
-    localPreviewUrl: null as string | null
+    localPreviewUrl: null as string | null,
+    is_company: false,
   })
 
   const user = computed(() => getTargetUser())
@@ -54,11 +56,13 @@ export function useUserEditForm(getTargetUser: () => UserEditTarget | null, onCl
     if (!user.value) return false
     const origName = user.value.user_name || ''
     const origRole = initialRole.value
+    const origCompany = user.value.is_company ?? false
 
     return (
       form.user_name !== origName ||
       form.newAvatarFile !== null ||
-      (!isClient.value && form.role_name !== origRole)
+      (!isClient.value && form.role_name !== origRole) ||
+      (isClient.value && form.is_company !== origCompany)
     )
   })
 
@@ -81,6 +85,7 @@ export function useUserEditForm(getTargetUser: () => UserEditTarget | null, onCl
         form.avatar_path = newUser.avatar_path || null
         form.newAvatarFile = null
         form.localPreviewUrl = null
+        form.is_company = newUser.is_company ?? false
       }
     },
     { immediate: true, deep: true }
@@ -102,6 +107,7 @@ export function useUserEditForm(getTargetUser: () => UserEditTarget | null, onCl
       const success = await mutationsStore.updateUser(user.value.user_id, {
         user_name: form.user_name.trim(),
         role_name: form.role_name,
+        is_company: form.is_company,
         avatarFile: form.newAvatarFile
       })
 

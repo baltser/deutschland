@@ -144,13 +144,32 @@ const columns = [
         </span>
       </template>
 
+<!--      <template #client="{ row }">-->
+<!--        <div class="font-medium text-neutral-900 dark:text-white flex items-center gap-3">-->
+<!--          <div class="w-7 h-7 rounded-full bg-neutral-200 dark:bg-neutral-800 flex items-center justify-center font-semibold text-xs overflow-hidden shrink-0">-->
+<!--            <img v-if="(row as ClientUser).avatar_path" :src="`/api/files/${(row as ClientUser).avatar_path}`" class="w-full h-full object-cover">-->
+<!--            <span v-else>{{ (((row as ClientUser).user_name)?.[0] || 'К').toUpperCase() }}</span>-->
+<!--          </div>-->
+<!--          <span>{{ (row as ClientUser).user_name || 'Без имени' }}</span>-->
+<!--        </div>-->
+<!--      </template>-->
       <template #client="{ row }">
         <div class="font-medium text-neutral-900 dark:text-white flex items-center gap-3">
           <div class="w-7 h-7 rounded-full bg-neutral-200 dark:bg-neutral-800 flex items-center justify-center font-semibold text-xs overflow-hidden shrink-0">
             <img v-if="(row as ClientUser).avatar_path" :src="`/api/files/${(row as ClientUser).avatar_path}`" class="w-full h-full object-cover">
             <span v-else>{{ (((row as ClientUser).user_name)?.[0] || 'К').toUpperCase() }}</span>
           </div>
-          <span>{{ (row as ClientUser).user_name || 'Без имени' }}</span>
+          <span class="truncate">{{ (row as ClientUser).user_name || 'Без имени' }}</span>
+          <UBadge
+            v-if="(row as ClientUser).is_company"
+            color="primary"
+            variant="subtle"
+            size="xs"
+            icon="i-lucide-building-2"
+            class="shrink-0"
+          >
+            Компания
+          </UBadge>
         </div>
       </template>
 

@@ -6,6 +6,7 @@ export interface SessionUser {
   user_name: string
   role_name: UserRole | string
   avatar_path?: string | null
+  is_company?: boolean
 }
 
 // Данные для авторизации

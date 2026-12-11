@@ -5,7 +5,12 @@ const log = logger.withTag('services:admin:user-management')
 
 export const userManagementService = {
   /** Универсальное обновление пользователя (и сотрудника, и клиента) */
-  async updateUser(adminUserId: number, userId: number, updateData: { user_name?: string; role_name?: UserRole; avatar_path?: string | null }) {
+  async updateUser(adminUserId: number, userId: number, updateData: {
+    user_name?: string;
+    role_name?: UserRole;
+    is_company?: boolean;
+    avatar_path?: string | null
+  }) {
     try {
       const updatedUser = await userRepository.update(userId, updateData, {
         user_id: true,
@@ -14,6 +19,7 @@ export const userManagementService = {
         phone: true,
         role_name: true,
         avatar_path: true,
+        is_company: true,
         activated_at: true
       })
 

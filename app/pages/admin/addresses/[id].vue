@@ -31,6 +31,7 @@ const clients = computed(() => {
     avatar_path: client.avatar_path,
     activated_at: client.activated_at,
     role_name: (client as unknown as { role_name?: string }).role_name || 'client',
+    is_company: (client as unknown as { is_company?: boolean }).is_company ?? false,
     addresses: (client.addresses || [])
       .filter((addr): addr is { address_id: number; address: { address_id: number; address_name: string } } => Boolean(addr.address))
       .map(addr => ({

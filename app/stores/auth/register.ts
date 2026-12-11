@@ -18,7 +18,7 @@ export const useAuthRegisterStore = defineStore('authRegister', () => {
     isLoading.value = true
     errorMessage.value = null
     try {
-      const data = await $fetch<{ success: boolean; message?: string; ucallerId?: string }>('/api/auth/register/init', {
+      const data = await $fetch<{ success: boolean; message?: string; ucallerId?: string }>('/api/auth/init', {
         method: 'POST',
         body: { phone: phone.value, password: password.value }
       })
@@ -38,7 +38,7 @@ export const useAuthRegisterStore = defineStore('authRegister', () => {
     isLoading.value = true
     errorMessage.value = null
     try {
-      const data = await $fetch<{ success: boolean; user: SessionUser }>('/api/auth/register/verify', {
+      const data = await $fetch<{ success: boolean; user: SessionUser }>('/api/auth/verify', {
         method: 'POST',
         body: { phone: phone.value, code }
       })

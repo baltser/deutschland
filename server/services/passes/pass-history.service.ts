@@ -12,7 +12,7 @@ interface RawLogEvent {
   label?: string
   comment?: string | null
   recordId?: number | string
-  userId?: number | string
+  userId?: number | string | null
 }
 
 interface ParsedLogLine {
@@ -25,13 +25,24 @@ interface ParsedLogLine {
   label?: string
   comment?: string | null
   recordId?: number | string
-  userId?: number | string
+  userId?: number | string | null
   msg?: string
   [key: string]: unknown
 }
 
+export interface SessionItem {
+  time: number
+  createdAt: number
+  expiresAt: number
+  carNumber: string
+  comment: string | null
+  addressId: number | null
+  userId: number | string | null
+  devicesStatus: Record<string, { status: string; label: string }>
+}
+
 export const passHistoryService = {
-  async getClientPassHistory(userId: number, isAdmin: boolean) {
+  async getClientPassHistory(userId: number, isAdmin: boolean): Promise<SessionItem[]> {
     const logsDir = path.resolve(process.cwd(), 'logs')
     if (!fs.existsSync(logsDir)) {
       return []
@@ -61,7 +72,7 @@ export const passHistoryService = {
 
           const targetUserId = entry.userId
 
-          if (isAdmin || (targetUserId && Number(targetUserId) === userId)) {
+          if (isAdmin || (targetUserId !== undefined && targetUserId !== null && Number(targetUserId) === Number(userId))) {
             rawEvents.push({
               time: Number(entry.time || Date.now()),
               carNumber: String(entry.carNumber || ''),
@@ -71,23 +82,14 @@ export const passHistoryService = {
               status: String(entry.status || ''),
               label: String(entry.label || ''),
               comment: (entry.comment || null) as string | null,
-              recordId: entry.recordId
+              recordId: entry.recordId,
+              userId: targetUserId ?? null
             })
           }
         } catch {
           // Игнорируем невалидные строки
         }
       }
-    }
-
-    interface SessionItem {
-      time: number
-      createdAt: number
-      expiresAt: number
-      carNumber: string
-      comment: string | null
-      addressId: number | null
-      devicesStatus: Record<string, { status: string; label: string }>
     }
 
     const sessionsMap = new Map<string, SessionItem>()
@@ -117,11 +119,22 @@ export const passHistoryService = {
           carNumber: carNum,
           comment: ev.comment || null,
           addressId: ev.addressId ? Number(ev.addressId) : null,
+          userId: ev.userId ?? null,
           devicesStatus: {}
         })
       }
 
       const currentSession = sessionsMap.get(sessionKey)!
+
+      // Не затираем найденный userId пустым значением, но подхватываем если раньше не было
+      if (
+        (currentSession.userId === null || currentSession.userId === undefined || currentSession.userId === '') &&
+        ev.userId !== null &&
+        ev.userId !== undefined &&
+        ev.userId !== ''
+      ) {
+        currentSession.userId = ev.userId
+      }
 
       if (ev.time > currentSession.expiresAt) {
         currentSession.expiresAt = ev.time

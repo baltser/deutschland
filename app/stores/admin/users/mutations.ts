@@ -11,18 +11,27 @@ export const useAdminUserMutationsStore = defineStore('admin-user-mutations', ()
 
   async function updateUser(
     userId: number,
-    payload: { user_name?: string; role_name?: string; avatarFile?: File | null }
+    payload: {
+      user_name?: string;
+      role_name?: string;
+      is_company?: boolean,
+      avatarFile?: File | null }
   ) {
     try {
       let updatedUserObj: Partial<StaffUser & ClientUser> | null = null
 
       // 1. Обновляем текстовые поля через универсальный эндпоинт пользователей
-      if (payload.user_name !== undefined || payload.role_name !== undefined) {
+      if (
+        payload.user_name !== undefined ||
+        payload.role_name !== undefined||
+        payload.is_company !== undefined
+      ) {
         const response = await $fetch<{ success: boolean; user: StaffUser & ClientUser }>(`/api/admin/user/${userId}`, {
           method: 'PATCH',
           body: {
             user_name: payload.user_name,
-            role_name: payload.role_name
+            role_name: payload.role_name,
+            is_company: payload.is_company
           }
         })
         updatedUserObj = response.user

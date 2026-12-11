@@ -14,6 +14,7 @@ export interface AdminUser {
   avatar_path: string | null
   activated_at: Date | string | null
   role_name: UserRole | string
+  is_company: boolean
 }
 
 /** Клиент со списком привязанных адресов (наследует AdminUser) */
@@ -73,6 +74,7 @@ export interface UpdateUserBody {
   user_name?: string
   role_name?: UserRole | string
   avatar_path?: string | null
+  is_company?: boolean
 }
 
 

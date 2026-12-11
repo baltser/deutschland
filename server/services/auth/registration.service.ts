@@ -128,7 +128,8 @@ export const registrationService = {
         user_id: true,
         user_name: true,
         role_name: true,
-        avatar_path: true
+        avatar_path: true,
+        is_company: true
       }
     )
 
@@ -146,7 +147,8 @@ export const registrationService = {
         user_id: updatedUser.user_id,
         user_name: updatedUser.user_name || null,
         role_name: updatedUser.role_name,
-        avatar_path: updatedUser.avatar_path || null
+        avatar_path: updatedUser.avatar_path || null,
+        is_company: updatedUser.is_company ?? false
       }
     }
   }

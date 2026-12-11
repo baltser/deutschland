@@ -41,6 +41,7 @@ export interface ClientUser {
   avatar_path: string | null
   activated_at: string | Date | null
   addresses?: ClientAddressRelation[]
+  is_company?: boolean
 }
 
 export interface AddressClientRelation {

@@ -79,6 +79,14 @@ const staffRoleOptions = [
           />
         </UFormField>
 
+        <UFormField v-if="isClient" label="Тип клиента">
+          <USwitch
+            v-model="form.is_company"
+            label="Компания (юр. лицо)"
+            description="Клиент является организацией"
+          />
+        </UFormField>
+
         <!-- Роль (только для сотрудников) -->
         <UFormField v-if="!isClient" label="Роль сотрудника">
           <USelect
