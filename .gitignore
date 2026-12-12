@@ -6,8 +6,8 @@
 .cache
 dist
 
-prisma/migrations
-*.sql
+#prisma/migrations
+#*.sql
 # Node dependencies
 node_modules
 
